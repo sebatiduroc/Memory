@@ -33,13 +33,23 @@ button:focus-visible{outline:3px solid #e4572e;outline-offset:2px}
 #score{font-size:1.4rem}
 #info{height:2.8em;line-height:1.4;margin:10px 0;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .barre span{white-space:nowrap}
-#grille{--c:4;display:grid;grid-template-columns:repeat(var(--c),1fr);gap:8px;margin-bottom:14px}
-@media(orientation:landscape){#grille{--c:6!important;max-width:min(100%,95vh);margin-inline:auto}#grille.n8{--c:4!important;max-width:min(100%,65vh)}}
-#grille button{aspect-ratio:1;padding:0;min-width:0;background:var(--dos);box-shadow:0 4px 0 #134a51;font-size:clamp(1.5rem,8vw,2.6rem);font-weight:700;color:transparent;background-image:radial-gradient(circle,var(--dos2) 30%,transparent 32%)}
+#grille{position:absolute;inset:0;display:grid;gap:6px;justify-content:center;align-content:start}
+#grille button{aspect-ratio:1;padding:0;min-width:0;background:var(--dos);box-shadow:0 4px 0 #134a51;font-weight:700;color:transparent;background-image:radial-gradient(circle,var(--dos2) 30%,transparent 32%)}
 #grille button.vue{background:var(--bois);box-shadow:0 4px 0 var(--tranche);color:var(--encre);opacity:1;animation:tourne .2s}
 #grille button.ok{opacity:.55}
 @keyframes tourne{from{transform:scaleX(0)}}
 @media(prefers-reduced-motion:reduce){#grille button{animation:none!important}}
+html.en-jeu,.en-jeu body{height:100%;overflow:hidden;overscroll-behavior:none}
+.en-jeu main{height:100%;display:flex;flex-direction:column;padding:8px;max-width:900px}
+.en-jeu h1,.en-jeu .credit{display:none}
+#jeu{flex:1;min-height:0;display:flex;flex-direction:column}
+#zone{flex:1;min-height:0;position:relative}
+#grille button{font-size:var(--t);min-height:0;overflow:hidden}
+.barre button{padding:8px 10px;font-size:.85rem;flex:none}
+.barre div{min-width:0}
+.en-jeu #score{font-size:1.2rem}
+.barre div{display:flex;flex-direction:column}
+#info{flex:none;margin:6px 0}
 </style>
 </head>
 <body>
@@ -47,12 +57,11 @@ button:focus-visible{outline:3px solid #e4572e;outline-offset:2px}
 <h1>Memory</h1>
 <section id="menu"></section>
 <section id="jeu" hidden>
-<div class="barre"><button id="retour">Niveaux</button><span id="score" aria-live="polite"></span><span id="record"></span></div>
+<div class="barre"><button id="retour">Niveaux</button><div><span id="score" aria-live="polite"></span><span id="record"></span></div><button id="rejouer">Recommencer</button></div>
 <p id="info" aria-live="polite"></p>
-<div id="grille"></div>
-<button id="rejouer">Recommencer</button>
+<div id="zone"><div id="grille"></div></div>
 </section>
-<p style="font-size:.75rem;opacity:.7">Dessins : Twemoji, CC BY 4.0</p>
+<p class="credit" style="font-size:.75rem;opacity:.7">Dessins : Twemoji, CC BY 4.0</p>
 </main>
 <script>
 const NIVEAUX=[{p:8,c:4},{p:12,c:4},{p:15,c:5},{p:18,c:6}];
@@ -74,7 +83,27 @@ function lire(p){try{const v=localStorage.getItem(cle(p));return v===null?null:N
 function ecrire(p,v){try{localStorage.setItem(cle(p),v)}catch(e){}}
 function melange(t){for(let i=t.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[t[i],t[j]]=[t[j],t[i]]}return t}
 
+// la plus grande carte possible sans dépasser la zone
+function ajuster(){
+  if($('jeu').hidden)return;
+  const n=cartes.length,z=$('zone'),W=z.clientWidth,H=z.clientHeight-5,e=6;
+  let t=0,cols=1;
+  for(let c=2;c<=n;c++){
+    if(n%c)continue;
+    const l=n/c,v=Math.floor(Math.min((W-e*(c-1))/c,(H-e*(l-1))/l,130));
+    if(v>t){t=v;cols=c}
+  }
+  const g=$('grille');
+  g.style.gridTemplateColumns=`repeat(${cols},${t}px)`;g.style.gridAutoRows=t+'px';
+  g.style.setProperty('--t',Math.floor(t*.55)+'px');
+}
+new ResizeObserver(ajuster).observe($('zone'));
+function pleinEcran(){
+  try{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.()?.catch(()=>{})}catch(e){}
+}
+
 function menu(){
+  document.documentElement.classList.remove('en-jeu');
   clearTimeout(attente);
   $('jeu').hidden=true;$('menu').hidden=false;$('menu').innerHTML='';
   const zone=document.createElement('div');zone.className='themes';
@@ -104,6 +133,7 @@ function demarrer(n){
   const paires=lettres.flatMap(l=>melange([...COULEURS]).slice(0,2).map(encre=>({l,encre})));
   cartes=melange(paires).map((c,i)=>({...c,i,angle:tourne?90*(Math.random()*4|0):0}));
   $('menu').hidden=true;$('jeu').hidden=false;
+  document.documentElement.classList.add('en-jeu');pleinEcran();
   const g=$('grille');g.innerHTML='';g.className='n'+n.p+' '+theme;g.style.setProperty('--c',n.c);
   cartes.forEach(c=>{
     const b=c.el=document.createElement('button');
@@ -113,7 +143,7 @@ function demarrer(n){
   });
   $('info').textContent='Retournez une carte.';
   const r=lire(n.p);$('record').textContent='Record : '+(r===null?'aucun':r);
-  maj();
+  maj();ajuster();
 }
 
 function montrer(c){
