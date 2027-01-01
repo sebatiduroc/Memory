@@ -70,8 +70,8 @@ h1{margin:0 0 10px}
 #menu .duo button{justify-content:center;margin:0}
 .voeux{display:block;margin-bottom:8px}
 .en-jeu .voeux{display:none}
-#menu button.jouer{align-items:center;min-height:44px;padding-top:6px;padding-bottom:6px}
-#menu .rec{font-size:.75rem;line-height:1.15;text-align:right}
+#menu button.jouer{align-items:center;min-height:44px;padding-top:3px;padding-bottom:3px}
+#menu .rec{font-size:.68rem;line-height:1.15;text-align:right;white-space:nowrap}
 #saisie{position:fixed;inset:0;background:#0008;display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}
 #saisie>div{background:var(--fond);border-radius:16px;padding:16px;width:100%;max-width:320px;text-align:center}
 #saisie input{font:inherit;width:100%;padding:10px;margin-bottom:12px;border-radius:12px;border:2px solid var(--tranche)}
@@ -139,17 +139,37 @@ function pleinEcran(){
   try{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.()?.catch(()=>{})}catch(e){}
 }
 
+// top 3 : à égalité de score, le temps départage ; le plus ancien reste devant
+const SANS_TEMPS=10000000;
+const passeAvant=(a,b)=>a.score>b.score||(a.score===b.score&&a.temps<b.temps);
+const qualifie=(liste,e)=>liste.length<3||passeAvant(e,liste[2]);
+function inserer(liste,e){
+  let i=0;while(i<liste.length&&!passeAvant(e,liste[i]))i++;
+  return [...liste.slice(0,i),e,...liste.slice(i)].slice(0,3);
+}
+function topLocal(p){
+  try{const v=localStorage.getItem(cle(p)+'-top');if(v)return JSON.parse(v)}catch(e){}
+  const s=lire(p);return s===null?[]:[{score:s,temps:lireTemps(p)??SANS_TEMPS}];
+}
 // records communs : Firestore en REST, sans SDK
 const FB='https://firestore.googleapis.com/v1/projects/memory-records/databases/(default)/documents/records';
 const CLE='?key=AIzaSyDBPAdMMuPSRbTMhUr5JcAW3Av1Z0eFiw4';
 const communs={};
 const idRecord=p=>theme+'_'+(tourne?1:0)+'_'+p;
-const lireDoc=d=>({pseudo:d.fields.pseudo.stringValue,score:Number(d.fields.score.integerValue),temps:Number(d.fields.temps.integerValue)});
+const lireEntree=f=>({pseudo:f.pseudo.stringValue,score:Number(f.score.integerValue),temps:Number(f.temps.integerValue)});
+// ancien format : un seul record directement dans le document
+const lireDoc=d=>d.fields.top?d.fields.top.arrayValue.values.map(v=>lireEntree(v.mapValue.fields)):[lireEntree(d.fields)];
+const ecrireEntree=e=>({mapValue:{fields:{pseudo:{stringValue:e.pseudo},score:{integerValue:String(e.score)},temps:{integerValue:String(e.temps)}}}});
 function afficherCommuns(){
   if(nb>1)return;
   document.querySelectorAll('.jouer').forEach(b=>{
-    const r=communs[idRecord(b.dataset.p)];
-    if(r)b.querySelector('.rec').replaceChildren(r.pseudo+' : '+r.score,document.createElement('br'),format(r.temps));
+    const p=b.dataset.p,liste=communs[idRecord(p)]||topLocal(p),zone=b.querySelector('.rec');
+    if(!liste.length){zone.textContent='Aucun record';return}
+    zone.replaceChildren(...liste.map((r,i)=>{
+      const l=document.createElement('div');
+      l.textContent=(i+1)+'. '+(r.pseudo?r.pseudo+' ':'')+r.score+(r.temps<SANS_TEMPS?' · '+format(r.temps):'');
+      return l;
+    }));
   });
 }
 async function charger(){
@@ -164,12 +184,10 @@ const fermerSaisie=()=>document.getElementById('saisie')?.remove();
 async function proposer(p,score,temps){
   const id=idRecord(p),partie=cartes;
   await charger();
-  const r=communs[id];
-  if(partie!==cartes||$('jeu').hidden||(r&&(score<r.score||(score===r.score&&temps>=r.temps))))return;
-  if(!navigator.onLine)return;
+  if(partie!==cartes||$('jeu').hidden||!navigator.onLine||!qualifie(communs[id]||[],{score,temps}))return;
   fermerSaisie();
   const d=document.createElement('div');d.id='saisie';
-  d.innerHTML='<div><p>Record commun battu !</p><input maxlength="12" placeholder="Votre pseudo" aria-label="Votre pseudo"><button class="ok">Enregistrer</button><button class="non">Non merci</button><p class="msg" aria-live="polite"></p></div>';
+  d.innerHTML='<div><p>Vous entrez dans le top 3 !</p><input maxlength="12" placeholder="Votre pseudo" aria-label="Votre pseudo"><button class="ok">Enregistrer</button><button class="non">Non merci</button><p class="msg" aria-live="polite"></p></div>';
   document.body.append(d);
   d.querySelector('.non').onclick=fermerSaisie;
   const ok=d.querySelector('.ok'),msg=d.querySelector('.msg');
@@ -177,11 +195,19 @@ async function proposer(p,score,temps){
     const pseudo=d.querySelector('input').value.trim();
     if(!pseudo){msg.textContent='Saisissez un pseudo.';return}
     ok.disabled=true;
-    try{
-      const rep=await fetch(FB+'/'+id+CLE,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{pseudo:{stringValue:pseudo},score:{integerValue:String(score)},temps:{integerValue:String(temps)}}})});
-      if(!rep.ok)throw 0;
-      communs[id]={pseudo,score,temps};fermerSaisie();$('info').textContent='Record commun enregistré.';
-    }catch(e){msg.textContent='Envoi refusé ou impossible.';ok.disabled=false}
+    const e={pseudo,score,temps};
+    // 2 essais : un autre joueur a pu modifier la liste entre-temps
+    for(let essai=0;essai<2;essai++){
+      await charger();
+      const avant=communs[id]||[];
+      if(!qualifie(avant,e)){msg.textContent='Le top 3 a changé, vous n’y êtes plus.';return}
+      const liste=inserer(avant,e);
+      try{
+        const rep=await fetch(FB+'/'+id+CLE,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{top:{arrayValue:{values:liste.map(ecrireEntree)}}}})});
+        if(rep.ok){communs[id]=liste;fermerSaisie();$('info').textContent='Record commun enregistré.';return}
+      }catch(err){}
+    }
+    msg.textContent='Envoi refusé ou impossible.';ok.disabled=false;
   };
 }
 
@@ -216,8 +242,8 @@ function menu(){
   const liste=document.createElement('div');if(nb>1)liste.className='duo';
   $('menu').append(liste);
   NIVEAUX.forEach(n=>{
-    const b=document.createElement('button'),r=lire(n.p),tr=lireTemps(n.p);
-    b.innerHTML=`<span>${n.p} paires${nb>1?'':' (max '+3*n.p+')'}</span><span class="rec">${nb>1?'':r===null?'Aucun record':'Record : '+r+(tr===null?'':'<br>'+format(tr))}</span>`;
+    const b=document.createElement('button');
+    b.innerHTML=`<span>${n.p} paires${nb>1?'':' (max '+3*n.p+')'}</span><span class="rec"></span>`;
     b.onclick=()=>demarrer(n);b.className='jouer';b.dataset.p=n.p;
     liste.append(b);afficherCommuns();
   });
@@ -306,10 +332,13 @@ function fin(){
   }
   const score=scores[0];
   const t=Math.round((performance.now()-debut)/10);
-  const r=lire(niv.p),tr=lireTemps(niv.p);
-  const mieux=r===null||score>r||(score===r&&(tr===null||t<tr));
-  if(mieux){ecrire(niv.p,score);ecrireTemps(niv.p,t);$('record').textContent='Record : '+score}
-  $('info').textContent=`${score} points en ${format(t)}. ${mieux?'Nouveau record !':'Record : '+r+(tr===null?'':' en '+format(tr))}`;
+  const avant=topLocal(niv.p),e={score,temps:t};
+  const entre=qualifie(avant,e),liste=entre?inserer(avant,e):avant;
+  if(entre){
+    try{localStorage.setItem(cle(niv.p)+'-top',JSON.stringify(liste))}catch(err){}
+    ecrire(niv.p,liste[0].score);ecrireTemps(niv.p,liste[0].temps);$('record').textContent='Record : '+liste[0].score;
+  }
+  $('info').textContent=`${score} points en ${format(t)}.${entre?' Dans votre top 3 !':''}`;
   proposer(niv.p,score,t);
 }
 
