@@ -70,6 +70,8 @@ h1{margin:0 0 10px}
 #menu .duo button{justify-content:center;margin:0}
 .voeux{display:block;margin-bottom:8px}
 .en-jeu .voeux{display:none}
+#menu button.jouer{align-items:center;min-height:44px;padding-top:6px;padding-bottom:6px}
+#menu .rec{font-size:.75rem;line-height:1.15;text-align:right}
 </style>
 </head>
 <body>
@@ -101,6 +103,11 @@ let nb=1,noms=['','','',''],scores,joueur;
 const nom=i=>noms[i].trim()||'Joueur '+(i+1);
 // passe la main et renvoie l’annonce
 function suivant(){if(nb<2)return '';joueur=(joueur+1)%nb;return ' À '+nom(joueur)+'.'}
+let debut;
+const lireTemps=p=>{try{const v=localStorage.getItem(cle(p)+'-temps');return v===null?null:Number(v)}catch(e){return null}};
+const ecrireTemps=(p,v)=>{try{localStorage.setItem(cle(p)+'-temps',v)}catch(e){}};
+// temps en centièmes de seconde
+function format(t){const m=Math.floor(t/6000),s=((t%6000)/100).toFixed(2).replace('.',',');return m?m+' min '+s.padStart(5,'0')+' s':s+' s'}
 let niv,cartes,vues,premiere,trouvees,bloque,attente,clic,theme='lettres',tourne=false;
 // les records « lettres » droits gardent leur ancienne clé
 const cle=p=>'record-'+(theme==='lettres'&&!tourne?'':theme+(tourne?'-r':'')+'-')+p;
@@ -158,8 +165,8 @@ function menu(){
   const liste=document.createElement('div');if(nb>1)liste.className='duo';
   $('menu').append(liste);
   NIVEAUX.forEach(n=>{
-    const b=document.createElement('button'),r=lire(n.p);
-    b.innerHTML=`<span>${n.p} paires${nb>1?'':' (max '+3*n.p+')'}</span><span>${nb>1?'':r===null?'Aucun record':'Record : '+r}</span>`;
+    const b=document.createElement('button'),r=lire(n.p),tr=lireTemps(n.p);
+    b.innerHTML=`<span>${n.p} paires${nb>1?'':' (max '+3*n.p+')'}</span><span class="rec">${nb>1?'':r===null?'Aucun record':'Record : '+r+(tr===null?'':'<br>'+format(tr))}</span>`;
     b.onclick=()=>demarrer(n);b.className='jouer';
     liste.append(b);
   });
@@ -167,7 +174,7 @@ function menu(){
 
 function demarrer(n){
   clearTimeout(attente);
-  niv=n;vues=new Set();premiere=null;scores=Array(nb).fill(0);joueur=0;trouvees=0;bloque=false;
+  niv=n;vues=new Set();premiere=null;scores=Array(nb).fill(0);joueur=0;trouvees=0;bloque=false;debut=null;
   const lettres=melange([...JEUX[theme].items]).slice(0,n.p);
   // deux cartes d’une même lettre : deux couleurs différentes, tirées au hasard
   const paires=lettres.flatMap(l=>melange([...COULEURS]).slice(0,2).map(encre=>({l,encre})));
@@ -206,6 +213,7 @@ const double=c=>cartes.find(d=>d.l===c.l&&d!==c);
 
 function retourner(c){
   if(bloque||c.trouvee)return;
+  if(debut===null)debut=performance.now();
   if(c===premiere){if(Date.now()-clic>400)passer();return}
   montrer(c);
   if(!premiere){
@@ -245,9 +253,11 @@ function fin(){
     return;
   }
   const score=scores[0];
-  const r=lire(niv.p),mieux=r===null||score>r;
-  if(mieux){ecrire(niv.p,score);$('record').textContent='Record : '+score}
-  $('info').textContent=`Terminé avec ${score} points. ${mieux?'Nouveau record !':'Record à battre : '+r}`;
+  const t=Math.round((performance.now()-debut)/10);
+  const r=lire(niv.p),tr=lireTemps(niv.p);
+  const mieux=r===null||score>r||(score===r&&(tr===null||t<tr));
+  if(mieux){ecrire(niv.p,score);ecrireTemps(niv.p,t);$('record').textContent='Record : '+score}
+  $('info').textContent=`${score} points en ${format(t)}. ${mieux?'Nouveau record !':'Record : '+r+(tr===null?'':' en '+format(tr))}`;
 }
 
 $('retour').onclick=menu;
