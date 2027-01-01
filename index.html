@@ -72,6 +72,10 @@ h1{margin:0 0 10px}
 .en-jeu .voeux{display:none}
 #menu button.jouer{align-items:center;min-height:44px;padding-top:6px;padding-bottom:6px}
 #menu .rec{font-size:.75rem;line-height:1.15;text-align:right}
+#saisie{position:fixed;inset:0;background:#0008;display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}
+#saisie>div{background:var(--fond);border-radius:16px;padding:16px;width:100%;max-width:320px;text-align:center}
+#saisie input{font:inherit;width:100%;padding:10px;margin-bottom:12px;border-radius:12px;border:2px solid var(--tranche)}
+#saisie button{margin:0 4px}
 </style>
 </head>
 <body>
@@ -135,7 +139,54 @@ function pleinEcran(){
   try{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.()?.catch(()=>{})}catch(e){}
 }
 
+// records communs : Firestore en REST, sans SDK
+const FB='https://firestore.googleapis.com/v1/projects/memory-records/databases/(default)/documents/records';
+const CLE='?key=AIzaSyDBPAdMMuPSRbTMhUr5JcAW3Av1Z0eFiw4';
+const communs={};
+const idRecord=p=>theme+'_'+(tourne?1:0)+'_'+p;
+const lireDoc=d=>({pseudo:d.fields.pseudo.stringValue,score:Number(d.fields.score.integerValue),temps:Number(d.fields.temps.integerValue)});
+function afficherCommuns(){
+  if(nb>1)return;
+  document.querySelectorAll('.jouer').forEach(b=>{
+    const r=communs[idRecord(b.dataset.p)];
+    if(r)b.querySelector('.rec').replaceChildren(r.pseudo+' : '+r.score,document.createElement('br'),format(r.temps));
+  });
+}
+async function charger(){
+  try{
+    const rep=await fetch(FB+CLE+'&pageSize=100',{cache:'no-store'});
+    if(!rep.ok)return;
+    for(const d of (await rep.json()).documents||[]){try{communs[d.name.split('/').pop()]=lireDoc(d)}catch(e){}}
+    afficherCommuns();
+  }catch(e){} // hors ligne : records de l’appareil
+}
+const fermerSaisie=()=>document.getElementById('saisie')?.remove();
+async function proposer(p,score,temps){
+  const id=idRecord(p),partie=cartes;
+  await charger();
+  const r=communs[id];
+  if(partie!==cartes||$('jeu').hidden||(r&&(score<r.score||(score===r.score&&temps>=r.temps))))return;
+  if(!navigator.onLine)return;
+  fermerSaisie();
+  const d=document.createElement('div');d.id='saisie';
+  d.innerHTML='<div><p>Record commun battu !</p><input maxlength="12" placeholder="Votre pseudo" aria-label="Votre pseudo"><button class="ok">Enregistrer</button><button class="non">Non merci</button><p class="msg" aria-live="polite"></p></div>';
+  document.body.append(d);
+  d.querySelector('.non').onclick=fermerSaisie;
+  const ok=d.querySelector('.ok'),msg=d.querySelector('.msg');
+  ok.onclick=async()=>{
+    const pseudo=d.querySelector('input').value.trim();
+    if(!pseudo){msg.textContent='Saisissez un pseudo.';return}
+    ok.disabled=true;
+    try{
+      const rep=await fetch(FB+'/'+id+CLE,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{pseudo:{stringValue:pseudo},score:{integerValue:String(score)},temps:{integerValue:String(temps)}}})});
+      if(!rep.ok)throw 0;
+      communs[id]={pseudo,score,temps};fermerSaisie();$('info').textContent='Record commun enregistré.';
+    }catch(e){msg.textContent='Envoi refusé ou impossible.';ok.disabled=false}
+  };
+}
+
 function menu(){
+  fermerSaisie();
   document.documentElement.classList.remove('en-jeu');
   // vœux affichés jusqu’au 31 janvier 2027 à minuit (heure de l’appareil)
   document.querySelector('.voeux').style.display=new Date()<new Date(2027,1,1)?'':'none';
@@ -167,12 +218,13 @@ function menu(){
   NIVEAUX.forEach(n=>{
     const b=document.createElement('button'),r=lire(n.p),tr=lireTemps(n.p);
     b.innerHTML=`<span>${n.p} paires${nb>1?'':' (max '+3*n.p+')'}</span><span class="rec">${nb>1?'':r===null?'Aucun record':'Record : '+r+(tr===null?'':'<br>'+format(tr))}</span>`;
-    b.onclick=()=>demarrer(n);b.className='jouer';
-    liste.append(b);
+    b.onclick=()=>demarrer(n);b.className='jouer';b.dataset.p=n.p;
+    liste.append(b);afficherCommuns();
   });
 }
 
 function demarrer(n){
+  fermerSaisie();
   clearTimeout(attente);
   niv=n;vues=new Set();premiere=null;scores=Array(nb).fill(0);joueur=0;trouvees=0;bloque=false;debut=null;
   const lettres=melange([...JEUX[theme].items]).slice(0,n.p);
@@ -258,11 +310,14 @@ function fin(){
   const mieux=r===null||score>r||(score===r&&(tr===null||t<tr));
   if(mieux){ecrire(niv.p,score);ecrireTemps(niv.p,t);$('record').textContent='Record : '+score}
   $('info').textContent=`${score} points en ${format(t)}. ${mieux?'Nouveau record !':'Record : '+r+(tr===null?'':' en '+format(tr))}`;
+  proposer(niv.p,score,t);
 }
 
 $('retour').onclick=menu;
 $('rejouer').onclick=()=>demarrer(niv);
 menu();
+charger().then(()=>{});
+$('retour').addEventListener('click',()=>charger());
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
